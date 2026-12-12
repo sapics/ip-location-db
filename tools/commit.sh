@@ -30,6 +30,7 @@ for dir in $dirs; do
 done
 
 cd "$curdir"
-git add *-country/*-country-ipv[46].csv *-asn/*-asn-ipv[46].csv
-git add *-country/package.json *-asn/package.json *-city/package.json
+git add '*-country/*-country-ipv[46].csv' '*-asn/*-asn-ipv[46].csv' || exit 1
+git add *-country/package.json *-asn/package.json *-city/package.json || exit 1
+if git diff --cached --quiet; then exit 0; fi
 git commit -m "${TIMESTAMP} Update"
