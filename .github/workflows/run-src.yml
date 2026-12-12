@@ -81,6 +81,7 @@ jobs:
       - name: release
         uses: softprops/action-gh-release@v3
         with:
+          preserve_order: true
           tag_name: latest
           name: "Latest Release"
           body: |
@@ -119,6 +120,7 @@ jobs:
       - name: checksum release
         uses: softprops/action-gh-release@v3
         with:
+          preserve_order: true
           tag_name: checksum
           name: "Checksum"
           body: |
