@@ -20,10 +20,9 @@ for dir in $dirs; do
 			node -p "var j=require('./package.json');j.version=j.version.split('.').slice(0,-1).join('.')+'.'+process.env.VERSION_KEY;require('fs').writeFileSync('./package.json',JSON.stringify(j,null,2));"
 		fi
 		if [[ $dir == *-city ]]; then
-			csvFiles=`find *.csv -depth -maxdepth 1 -type f`
-			for csvFile in $csvFiles;
-			do
-				7z a "$csvFile".7z "$csvFile" -sdel -aoa -bd -mx9 -m0=lzma2
+			for csvFile in *.csv; do
+				[[ -f "$csvFile" ]] || continue
+				7z a "$csvFile".7z "$csvFile" -sdel -aoa -bd -mx9 -m0=lzma2 || exit 1
 			done
 		fi
 	fi

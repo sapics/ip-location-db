@@ -66,7 +66,7 @@ jobs:
           
       - name: Update mmdb files
         shell: bash
-        run: node tools/create-mmdb.js
+        run: node tools/create-mmdb.js "$RUNNER_TEMP/latest.json"
         
       - name: commit
         run: ./tools/commit.sh
