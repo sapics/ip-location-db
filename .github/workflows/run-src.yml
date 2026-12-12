@@ -47,6 +47,16 @@ jobs:
           
       - name: update
         run: src/scripts/main-update.sh
+
+      - name: Read published file digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for tag in latest checksum; do
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+              --jq '[.assets[] | select(.state == "uploaded") | {key: .name, value: .digest}] | from_entries' \
+              > "$RUNNER_TEMP/$tag.json"
+          done
         
       - name: Download ip-location-to-mmdb
         shell: bash
@@ -62,6 +72,10 @@ jobs:
         run: ./tools/commit.sh
         env:
           GITHUB_TOKEN: ${{secrets.GH_TOKEN}}
+
+      - name: Select changed files and create checksums
+        id: changes
+        run: node tools/release-files.js "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/checksum.json"
 
       # Push changes first to ensure the remote repository is up-to-date
       - name: push changes
@@ -79,6 +93,7 @@ jobs:
           
       # Finally, create a release targeting the newly pushed commit
       - name: release
+        if: steps.changes.outputs.files != ''
         uses: softprops/action-gh-release@v3
         with:
           preserve_order: true
@@ -93,31 +108,12 @@ jobs:
 
             - File: [https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv](https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.csv)
             - SHA-256: [https://github.com/sapics/ip-location-db/releases/download/checksum/user-country-ipv4.csv.sha256](https://github.com/sapics/ip-location-db/releases/download/checksum/user-country-ipv4.csv.sha256)
-          files: |
-            */*.csv
-            */*.csv.7z
-            */*.csv.gz
-            */*.mmdb
+          files: ${{ steps.changes.outputs.files }}
         env:
           GITHUB_TOKEN: ${{secrets.GH_TOKEN}}
 
-      - name: Create checksum files
-        shell: bash
-        run: |
-          for file in */*.csv */*.csv.7z */*.csv.gz */*.mmdb; do
-            if [[ ! -f "$file" ]]; then
-              continue
-            fi
-
-            directory=$(dirname "$file")
-            filename=$(basename "$file")
-            (
-              cd "$directory"
-              sha256sum "$filename" > "$filename.sha256"
-            )
-          done
-
       - name: checksum release
+        if: steps.changes.outputs.checksums != ''
         uses: softprops/action-gh-release@v3
         with:
           preserve_order: true
@@ -129,10 +125,6 @@ jobs:
             Latest updates: ${{ steps.current-time.outputs.formattedTime }} (UTC)
           make_latest: false
           overwrite_files: true
-          files: |
-            */*.csv.sha256
-            */*.csv.7z.sha256
-            */*.csv.gz.sha256
-            */*.mmdb.sha256
+          files: ${{ steps.changes.outputs.checksums }}
         env:
           GITHUB_TOKEN: ${{secrets.GH_TOKEN}}
