@@ -5,6 +5,12 @@ on:
   workflow_dispatch:
 
 permissions: write-all
+
+# Share the release lock with regenerate-checksums.yml.
+concurrency:
+  group: ip-location-db-releases
+  cancel-in-progress: false
+
 jobs:
   release:
     name: Update database

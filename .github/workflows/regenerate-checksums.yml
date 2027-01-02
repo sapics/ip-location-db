@@ -1,0 +1,110 @@
+name: Regenerate checksums
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Wait for any daily release to finish before reading its assets.
+concurrency:
+  group: ip-location-db-releases
+  cancel-in-progress: false
+
+jobs:
+  checksums:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Keep repository CSVs out of the generator's working directory.
+      - uses: actions/checkout@v6
+        with:
+          path: source
+          sparse-checkout: tools/release-files.js
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.15"
+
+      - name: Compare checksums against published assets
+        id: plan
+        env: &api
+          GH_TOKEN: ${{ github.token }}
+        run: &compare |
+          sleep "${RETRY_DELAY:-0}"
+          for tag in latest checksum; do
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+              --jq '[.assets[] | select(.state == "uploaded") | {key: .name, value: .digest}] | from_entries' \
+              > "$RUNNER_TEMP/$tag.json"
+          done
+          if ! jq -e 'length > 0 and all(.[]; (. // "") | test("^sha256:[a-f0-9]{64}$"))' "$RUNNER_TEMP/latest.json" >/dev/null; then
+            echo "::error::No published files or missing SHA-256 digests in the latest release."
+            exit 1
+          fi
+          node source/tools/release-files.js "$RUNNER_TEMP/latest.json" "$RUNNER_TEMP/checksum.json"
+          echo "timestamp=$(date -u '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
+
+      - name: Publish missing or outdated checksums
+        id: publish
+        if: steps.plan.outputs.checksums != ''
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
+        with: &checksum_inputs
+          tag_name: checksum
+          name: Checksum
+          body: |
+            SHA-256 checksums for the [Latest Release](https://github.com/sapics/ip-location-db/releases/tag/latest).
+
+            Latest updates: ${{ steps.plan.outputs.timestamp }} (UTC)
+          make_latest: false
+          preserve_order: true
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          files: ${{ env.UPLOAD_FILES }}
+        env:
+          UPLOAD_FILES: ${{ steps.plan.outputs.checksums }}
+
+      - name: Recheck checksums after 60s
+        id: check_1
+        if: steps.publish.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETRY_DELAY: '60'
+        run: *compare
+
+      - name: Publish checksums (attempt 2/3)
+        id: retry
+        if: steps.check_1.outputs.checksums != ''
+        continue-on-error: true
+        uses: softprops/action-gh-release@v3
+        with: *checksum_inputs
+        env:
+          UPLOAD_FILES: ${{ steps.check_1.outputs.checksums }}
+
+      - name: Recheck checksums after 120s
+        id: check_2
+        if: steps.retry.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RETRY_DELAY: '120'
+        run: *compare
+
+      - name: Publish checksums (attempt 3/3)
+        if: steps.check_2.outputs.checksums != ''
+        uses: softprops/action-gh-release@v3
+        with: *checksum_inputs
+        env:
+          UPLOAD_FILES: ${{ steps.check_2.outputs.checksums }}
+
+      - name: Verify published checksums
+        id: verify
+        if: steps.plan.outputs.checksums != ''
+        env: *api
+        run: *compare
+
+      - name: Fail if any checksums are still missing or outdated
+        if: steps.verify.outputs.checksums != ''
+        run: |
+          echo "::error::Published checksums still differ from the latest release."
+          exit 1
