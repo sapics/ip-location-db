@@ -1,0 +1,170 @@
+name: Publish release assets
+description: Retry changed files and restore missing assets after the last failed replacement.
+inputs:
+  tag:
+    description: Release tag (latest or checksum).
+    required: true
+  title:
+    description: Release title.
+    required: true
+  body:
+    description: Release notes.
+    required: true
+  files:
+    description: Newline-separated paths selected by tools/release-files.js.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Upload assets (attempt 1/5)
+      id: upload1
+      if: inputs.files != ''
+      continue-on-error: true
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ inputs.tag }}
+        name: ${{ inputs.title }}
+        body: ${{ inputs.body }}
+        make_latest: ${{ inputs.tag == 'checksum' && 'false' || '' }}
+        preserve_order: true
+        fail_on_unmatched_files: true
+        files: ${{ inputs.files }}
+
+    - name: Recheck published files after 60s
+      id: check1
+      if: steps.upload1.outcome == 'failure'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_FILES: ${{ inputs.files }}
+      run: |
+        sleep 60
+        node "$GITHUB_ACTION_PATH/check.js" retry
+
+    - name: Upload assets (attempt 2/5)
+      id: upload2
+      if: steps.check1.outputs.files != ''
+      continue-on-error: true
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ inputs.tag }}
+        name: ${{ inputs.title }}
+        body: ${{ inputs.body }}
+        make_latest: ${{ inputs.tag == 'checksum' && 'false' || '' }}
+        preserve_order: true
+        fail_on_unmatched_files: true
+        files: ${{ steps.check1.outputs.files }}
+
+    - name: Recheck published files after 120s
+      id: check2
+      if: steps.upload2.outcome == 'failure'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_FILES: ${{ inputs.files }}
+      run: |
+        sleep 120
+        node "$GITHUB_ACTION_PATH/check.js" retry
+
+    - name: Upload assets (attempt 3/5)
+      id: upload3
+      if: steps.check2.outputs.files != ''
+      continue-on-error: true
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ inputs.tag }}
+        name: ${{ inputs.title }}
+        body: ${{ inputs.body }}
+        make_latest: ${{ inputs.tag == 'checksum' && 'false' || '' }}
+        preserve_order: true
+        fail_on_unmatched_files: true
+        files: ${{ steps.check2.outputs.files }}
+
+    - name: Recheck published files after 180s
+      id: check3
+      if: steps.upload3.outcome == 'failure'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_FILES: ${{ inputs.files }}
+      run: |
+        sleep 180
+        node "$GITHUB_ACTION_PATH/check.js" retry
+
+    - name: Upload assets (attempt 4/5)
+      id: upload4
+      if: steps.check3.outputs.files != ''
+      continue-on-error: true
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ inputs.tag }}
+        name: ${{ inputs.title }}
+        body: ${{ inputs.body }}
+        make_latest: ${{ inputs.tag == 'checksum' && 'false' || '' }}
+        preserve_order: true
+        fail_on_unmatched_files: true
+        files: ${{ steps.check3.outputs.files }}
+
+    - name: Recheck published files after 240s
+      id: check4
+      if: steps.upload4.outcome == 'failure'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_FILES: ${{ inputs.files }}
+      run: |
+        sleep 240
+        node "$GITHUB_ACTION_PATH/check.js" retry
+
+    - name: Upload assets (attempt 5/5)
+      id: upload5
+      if: steps.check4.outputs.files != ''
+      continue-on-error: true
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ inputs.tag }}
+        name: ${{ inputs.title }}
+        body: ${{ inputs.body }}
+        make_latest: ${{ inputs.tag == 'checksum' && 'false' || '' }}
+        preserve_order: true
+        fail_on_unmatched_files: true
+        files: ${{ steps.check4.outputs.files }}
+
+    # A failed DELETE may have removed the old file. Never delete another asset during recovery.
+    - name: Identify missing assets
+      id: missing
+      if: steps.upload5.outcome == 'failure'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_FILES: ${{ inputs.files }}
+      run: |
+        sleep 5
+        node "$GITHUB_ACTION_PATH/check.js" missing
+
+    - name: Restore missing assets without replacing existing files
+      if: steps.missing.outputs.files != ''
+      # Verify the result even if GitHub accepted the upload but the response was lost.
+      continue-on-error: true
+      uses: softprops/action-gh-release@v3
+      with:
+        tag_name: ${{ inputs.tag }}
+        overwrite_files: false
+        preserve_order: true
+        fail_on_unmatched_files: true
+        files: ${{ steps.missing.outputs.files }}
+
+    - name: Verify all requested assets after recovery
+      if: steps.upload5.outcome == 'failure'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_FILES: ${{ inputs.files }}
+      run: node "$GITHUB_ACTION_PATH/check.js" verify

@@ -19,7 +19,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: source
-          sparse-checkout: tools/release-files.js
+          sparse-checkout: |
+            /tools/release-files.js
+            /.github/actions/publish-assets/
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -32,7 +34,6 @@ jobs:
         env: &api
           GH_TOKEN: ${{ github.token }}
         run: &compare |
-          sleep "${RETRY_DELAY:-0}"
           for tag in latest checksum; do
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
               --jq '[.assets[] | select(.state == "uploaded") | {key: .name, value: .digest}] | from_entries' \
@@ -46,56 +47,16 @@ jobs:
           echo "timestamp=$(date -u '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_OUTPUT"
 
       - name: Publish missing or outdated checksums
-        id: publish
         if: steps.plan.outputs.checksums != ''
-        continue-on-error: true
-        uses: softprops/action-gh-release@v3
-        with: &checksum_inputs
-          tag_name: checksum
-          name: Checksum
+        uses: ./source/.github/actions/publish-assets
+        with:
+          tag: checksum
+          title: Checksum
+          files: ${{ steps.plan.outputs.checksums }}
           body: |
             SHA-256 checksums for the [Latest Release](https://github.com/sapics/ip-location-db/releases/tag/latest).
 
             Latest updates: ${{ steps.plan.outputs.timestamp }} (UTC)
-          make_latest: false
-          preserve_order: true
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          files: ${{ env.UPLOAD_FILES }}
-        env:
-          UPLOAD_FILES: ${{ steps.plan.outputs.checksums }}
-
-      - name: Recheck checksums after 60s
-        id: check_1
-        if: steps.publish.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RETRY_DELAY: '60'
-        run: *compare
-
-      - name: Publish checksums (attempt 2/3)
-        id: retry
-        if: steps.check_1.outputs.checksums != ''
-        continue-on-error: true
-        uses: softprops/action-gh-release@v3
-        with: *checksum_inputs
-        env:
-          UPLOAD_FILES: ${{ steps.check_1.outputs.checksums }}
-
-      - name: Recheck checksums after 120s
-        id: check_2
-        if: steps.retry.outcome == 'failure'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RETRY_DELAY: '120'
-        run: *compare
-
-      - name: Publish checksums (attempt 3/3)
-        if: steps.check_2.outputs.checksums != ''
-        uses: softprops/action-gh-release@v3
-        with: *checksum_inputs
-        env:
-          UPLOAD_FILES: ${{ steps.check_2.outputs.checksums }}
 
       - name: Verify published checksums
         id: verify
